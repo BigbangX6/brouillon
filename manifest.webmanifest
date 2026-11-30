@@ -1,0 +1,11 @@
+{
+  "name": "Brouillon",
+  "short_name": "Brouillon",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
