@@ -71,7 +71,19 @@
     timer = setTimeout(save, 300);
   };
 
-  doc.addEventListener('input', changed);
+  doc.addEventListener('input', (e) => {
+    // Après un effacement complet (Ctrl+A, Suppr), on supprime aussi les blocs vides
+    // qui gardaient la mise en forme (fond coloré…) : page vraiment blanche.
+    if (e.inputType && e.inputType.startsWith('delete') &&
+        doc.textContent === '' && !doc.querySelector('img, table, hr')) {
+      doc.innerHTML = '';
+      // Chrome garde en mémoire le style supprimé (gras…) : on l'annule.
+      for (const c of ['bold', 'italic', 'underline', 'strikeThrough']) {
+        if (document.queryCommandState(c)) document.execCommand(c);
+      }
+    }
+    changed();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
   window.addEventListener('pagehide', save);
 
@@ -95,9 +107,40 @@
     }
     changed();
   };
+  // --- Collage avec mise en forme : on garde la structure (gras, liens, listes, titres,
+  // tableaux, images) mais on retire couleurs, fonds, polices et tailles. ---
+  const DROP = 'script,style,meta,link,title,iframe,object,embed,form,input,button,select,textarea,svg,math,template,noscript';
+  const ATTRS = ['href', 'src', 'alt', 'title', 'colspan', 'rowspan'];
+  const KEEP_STYLE = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line'];
+  const cleanHTML = (html) => {
+    const d = new DOMParser().parseFromString(html, 'text/html');
+    d.body.querySelectorAll(DROP).forEach((n) => n.remove());
+    d.body.querySelectorAll('font').forEach((n) => n.replaceWith(...n.childNodes));
+    d.body.querySelectorAll('*').forEach((el) => {
+      const kept = KEEP_STYLE
+        .map((p) => [p, el.style.getPropertyValue(p)])
+        .filter(([p, v]) => v && v !== 'normal' && v !== 'none' && v !== '400');
+      for (const a of [...el.attributes]) {
+        if (!ATTRS.includes(a.name)) el.removeAttribute(a.name);
+      }
+      for (const a of ['href', 'src']) {
+        const v = el.getAttribute(a);
+        if (v && !/^(https?:|mailto:|data:image\/|#)/i.test(v.trim())) el.removeAttribute(a);
+      }
+      if (kept.length) el.setAttribute('style', kept.map(([p, v]) => `${p}:${v}`).join(';'));
+    });
+    return d.body.innerHTML;
+  };
+
   doc.addEventListener('paste', (e) => {
     const dt = e.clipboardData;
-    if (!dt || dt.types.includes('text/html')) return; // mise en forme : comportement natif
+    if (!dt) return;
+    if (dt.types.includes('text/html')) {
+      e.preventDefault();
+      document.execCommand('insertHTML', false, cleanHTML(dt.getData('text/html')));
+      changed();
+      return;
+    }
     const imgs = [...dt.files].filter(f => f.type.startsWith('image/'));
     if (!imgs.length) return;
     e.preventDefault();
@@ -127,7 +170,26 @@
       console.error(e);
     }
     doc.contentEditable = 'true';
+
+    // Raccourci Chrome « br + Tab + texte » : ?q=texte ajoute une ligne à la fin.
+    // 2 caractères ou moins = juste pour ouvrir, on n'ajoute rien.
+    const params = new URLSearchParams(location.search);
+    const q = (params.get('q') || '').trim();
+    if (params.has('q')) history.replaceState(null, '', location.pathname);
+    if (q.length > 2) {
+      const line = document.createElement('div');
+      line.textContent = q;
+      doc.appendChild(line);
+      changed();
+    }
+
+    // Curseur à la fin du brouillon
     doc.focus();
+    const r = document.createRange();
+    r.selectNodeContents(doc);
+    r.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
     navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(() => {});
   })();
 

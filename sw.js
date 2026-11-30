@@ -1,5 +1,5 @@
 // Hors ligne : on sert la version en cache tout de suite, et on la met à jour en arrière-plan.
-const CACHE = 'brouillon-v1';
+const CACHE = 'brouillon-v2';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
