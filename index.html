@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Brouillon</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; }
+  #doc {
+    min-height: 100%;
+    box-sizing: border-box;
+    padding: 16px;
+    outline: none;
+    font: 16px/1.5 system-ui, -apple-system, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  #doc img { max-width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<div id="doc" spellcheck="false"></div>
+<script>
+(() => {
+  const doc = document.getElementById('doc');
+  const KEY = 'doc';
+  let db, timer = null, dirty = false;
+
+  // --- IndexedDB (bien plus de place que localStorage pour les captures) ---
+  const open = () => new Promise((res, rej) => {
+    const r = indexedDB.open('brouillon', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  const get = () => new Promise((res, rej) => {
+    const r = db.transaction('kv').objectStore('kv').get(KEY);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  const put = (v) => new Promise((res, rej) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(v, KEY);
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+
+  // Synchronise les autres onglets ouverts sur le brouillon
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('brouillon') : null;
+
+  const save = async () => {
+    clearTimeout(timer); timer = null;
+    if (!dirty || !db) return;
+    dirty = false;
+    try {
+      await put(doc.innerHTML);
+      bc && bc.postMessage('saved');
+      document.title = 'Brouillon';
+    } catch (e) {
+      dirty = true;
+      document.title = '⚠ Brouillon (non enregistré)';
+      console.error(e);
+    }
+  };
+  const changed = () => {
+    dirty = true;
+    document.title = 'Brouillon •';
+    clearTimeout(timer);
+    timer = setTimeout(save, 300);
+  };
+
+  doc.addEventListener('input', changed);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  window.addEventListener('pagehide', save);
+
+  if (bc) bc.onmessage = async () => {
+    if (dirty || document.hasFocus()) return;
+    doc.innerHTML = (await get()) || '';
+  };
+
+  // --- Images collées / déposées : on les insère en data: URL pour qu'elles survivent ---
+  const readAsDataURL = (file) => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+  const insertImages = async (files) => {
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue;
+      const url = await readAsDataURL(f);
+      document.execCommand('insertImage', false, url);
+    }
+    changed();
+  };
+  doc.addEventListener('paste', (e) => {
+    const dt = e.clipboardData;
+    if (!dt || dt.types.includes('text/html')) return; // mise en forme : comportement natif
+    const imgs = [...dt.files].filter(f => f.type.startsWith('image/'));
+    if (!imgs.length) return;
+    e.preventDefault();
+    insertImages(imgs);
+  });
+  doc.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+  });
+  doc.addEventListener('drop', (e) => {
+    const files = e.dataTransfer ? [...e.dataTransfer.files] : [];
+    if (!files.length) return;
+    e.preventDefault();
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+      if (range) { const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+    }
+    insertImages(files);
+  });
+
+  // --- Démarrage : on charge avant de rendre éditable, pour ne rien écraser ---
+  (async () => {
+    try {
+      db = await open();
+      doc.innerHTML = (await get()) || '';
+    } catch (e) {
+      document.title = '⚠ Brouillon (stockage indisponible)';
+      console.error(e);
+    }
+    doc.contentEditable = 'true';
+    doc.focus();
+    navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(() => {});
+  })();
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+</script>
+</body>
+</html>
